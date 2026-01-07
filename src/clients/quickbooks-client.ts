@@ -10,16 +10,26 @@ import open from 'open';
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const client_id = process.env.QUICKBOOKS_CLIENT_ID;
-const client_secret = process.env.QUICKBOOKS_CLIENT_SECRET;
-const refresh_token = process.env.QUICKBOOKS_REFRESH_TOKEN;
-const realm_id = process.env.QUICKBOOKS_REALM_ID;
-const environment = process.env.QUICKBOOKS_ENVIRONMENT || 'sandbox';
 const redirect_uri = 'http://localhost:8000/callback';
 
-// Only throw error if client_id or client_secret is missing
-if (!client_id || !client_secret || !redirect_uri) {
-  throw Error("Client ID, Client Secret and Redirect URI must be set in environment variables");
+// Helper function to get environment variables (allows lazy loading)
+function getEnvVars() {
+  return {
+    client_id: process.env.QUICKBOOKS_CLIENT_ID,
+    client_secret: process.env.QUICKBOOKS_CLIENT_SECRET,
+    refresh_token: process.env.QUICKBOOKS_REFRESH_TOKEN,
+    realm_id: process.env.QUICKBOOKS_REALM_ID,
+    environment: process.env.QUICKBOOKS_ENVIRONMENT || 'sandbox',
+    redirect_uri,
+  };
+}
+
+// Validate environment variables (called when client is actually used)
+function validateEnvVars() {
+  const { client_id, client_secret, redirect_uri } = getEnvVars();
+  if (!client_id || !client_secret || !redirect_uri) {
+    throw new Error("Client ID, Client Secret and Redirect URI must be set in environment variables");
+  }
 }
 
 class QuickbooksClient {
@@ -202,6 +212,9 @@ class QuickbooksClient {
   }
 
   async authenticate() {
+    // Validate environment variables when actually using the client
+    validateEnvVars();
+    
     if (!this.refreshToken || !this.realmId) {
       await this.startOAuthFlow();
       
@@ -243,11 +256,32 @@ class QuickbooksClient {
   }
 }
 
-export const quickbooksClient = new QuickbooksClient({
-  clientId: client_id,
-  clientSecret: client_secret,
-  refreshToken: refresh_token,
-  realmId: realm_id,
-  environment: environment,
-  redirectUri: redirect_uri,
+// Lazy initialization - create client only when accessed
+let _quickbooksClient: QuickbooksClient | null = null;
+
+function getQuickbooksClient(): QuickbooksClient {
+  if (!_quickbooksClient) {
+    const env = getEnvVars();
+    _quickbooksClient = new QuickbooksClient({
+      clientId: env.client_id || '',
+      clientSecret: env.client_secret || '',
+      refreshToken: env.refresh_token,
+      realmId: env.realm_id,
+      environment: env.environment,
+      redirectUri: env.redirect_uri,
+    });
+  }
+  return _quickbooksClient;
+}
+
+export const quickbooksClient = new Proxy({} as QuickbooksClient, {
+  get(_target, prop) {
+    const client = getQuickbooksClient();
+    const value = client[prop as keyof QuickbooksClient];
+    // Bind methods to the client instance to preserve 'this' context
+    if (typeof value === 'function') {
+      return value.bind(client);
+    }
+    return value;
+  }
 });
